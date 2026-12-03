@@ -1,0 +1,22 @@
+# Xcode and SwiftPM local output
+.DS_Store
+DerivedData/
+build/
+.build/
+.swiftpm/
+xcuserdata/
+*.xcuserstate
+*.xcarchive
+*.xcresult
+*.ipa
+
+# Signing credentials and local settings
+*.p12
+*.pfx
+*.mobileprovision
+*.provisionprofile
+*.p8
+*.keychain
+*.keychain-db
+.env
+.env.*
