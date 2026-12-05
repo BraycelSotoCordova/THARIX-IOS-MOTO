@@ -12,6 +12,11 @@ struct SettingsView: View {
     private var preferences = SettingsViewModel()
     @State private var confirm = false
     @State private var guide = false
+
+    init(model: CockpitViewModel) {
+        self.model = model
+    }
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
