@@ -33,18 +33,32 @@ jobs:
         run: swift test
 
       - name: Compilar Release para iPhone
+        id: archive
+        shell: bash
         run: |
           archive="$RUNNER_TEMP/Tharix.xcarchive"
+          log="$RUNNER_TEMP/Tharix-archive.log"
           xcodebuild archive \
             -project frontend/Tharix.xcodeproj \
             -scheme Tharix \
             -configuration Release \
             -destination 'generic/platform=iOS' \
             -archivePath "$archive" \
-            CODE_SIGNING_ALLOWED=NO
+            -resultBundlePath "$RUNNER_TEMP/Tharix-archive.xcresult" \
+            CODE_SIGNING_ALLOWED=NO 2>&1 | tee "$log"
 
           app="$archive/Products/Applications/Tharix.app"
           widget="$app/PlugIns/TharixWidgets.appex"
           test -x "$app/Tharix"
           test -x "$widget/TharixWidgets"
           plutil -lint "$app/PrivacyInfo.xcprivacy" "$widget/PrivacyInfo.xcprivacy"
+
+      - name: Guardar el diagnóstico de Xcode
+        if: failure() && steps.archive.outcome == 'failure'
+        uses: actions/upload-artifact@v7
+        with:
+          name: diagnostico-tharix-xcode
+          path: |
+            ${{ runner.temp }}/Tharix-archive.log
+            ${{ runner.temp }}/Tharix-archive.xcresult
+          retention-days: 7
