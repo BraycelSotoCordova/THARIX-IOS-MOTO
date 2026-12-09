@@ -1,0 +1,51 @@
+name: Compilar firmware ESP32
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main, develop]
+
+permissions:
+  contents: read
+
+env:
+  ESP32_CORE: esp32:esp32@2.0.17   # BluetoothSerial + API BLE clásica: no subir a 3.x sin migrar
+  FQBN: esp32:esp32:esp32:PartitionScheme=huge_app
+  ESP32_INDEX: https://espressif.github.io/arduino-esp32/package_esp32_index.json
+
+jobs:
+  esp32:
+    name: Compilar firmware ESP32
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Descargar código
+        uses: actions/checkout@v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: Instalar arduino-cli
+        uses: arduino/setup-arduino-cli@v2
+
+      - name: Cachear core ESP32
+        uses: actions/cache@v4
+        with:
+          path: ~/.arduino15
+          key: arduino15-${{ env.ESP32_CORE }}
+
+      - name: Instalar core ESP32
+        run: |
+          arduino-cli config init --overwrite
+          arduino-cli config add board_manager.additional_urls "$ESP32_INDEX"
+          arduino-cli core update-index
+          arduino-cli core install "$ESP32_CORE"
+
+      - name: Compilar esp32IOS.ino
+        run: |
+          # arduino-cli exige que la carpeta se llame igual que el sketch
+          sketch="$RUNNER_TEMP/esp32IOS"
+          mkdir -p "$sketch"
+          cp esp32IOS.ino "$sketch/"
+          arduino-cli compile --fqbn "$FQBN" --warnings default "$sketch"
