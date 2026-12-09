@@ -832,9 +832,7 @@ void setupBLEServer() {
 #define SCAN_INTERVAL              1500
 #define CONNECTION_TIMEOUT         3000
 #define RECONNECT_DELAY            600    // Ventana libre entre escaneos para iOS y Android
-#define PING_INTERVAL              3000
-#define PING_TIMEOUT               2000
-#define CONNECTION_VERIFY_INTERVAL 2000
+#define CONNECTION_VERIFY_INTERVAL 2000   // cada cuánto se verifica la salud del iTag (RSSI por GATT)
 
 // Tolerancia del iTag
 #define CONTACT_GRACE_MS  12000   // espera antes de cortar el contacto si se pierde el iTag
@@ -867,20 +865,12 @@ struct ITagDevice {
   bool deviceFound;
   bool isConnecting;
   unsigned long connectionStartTime;
-  unsigned long lastPingTime;
-  unsigned long lastPingResponseTime;
-  bool lastPingSuccessful;
-  int pingRetryCount;
-  unsigned long lastActivityTime;
 };
 
 ITagDevice iTags[2];
 BLEScan* pBLEScan = nullptr;
-bool anyDeviceFound = false;
 bool isAnyConnected = false;
 unsigned long lastScanTime = 0;
-unsigned long lastConnectionVerify = 0;
-unsigned long lastActivityTime = 0;
 SystemState currentState = STATE_DISCONNECTED;
 int currentConnectingIndex = -1;
 
@@ -888,25 +878,8 @@ int currentConnectingIndex = -1;
 unsigned long linkLostTime = 0;
 volatile bool pendingCleanup[2] = {false, false};
 
-void setContactPin(int state);
-void cleanupBLEClient(int index);
-void initializeBLE();
-void startBLEScan();
-bool connectToDevice(int index);
-void checkSystemStability();
-void handleDisconnectedState(unsigned long currentTime);
-void handleScanningState(unsigned long currentTime);
-void handleDeviceFoundState();
-void handleConnectingState(unsigned long currentTime);
-void handleConnectedState(unsigned long currentTime);
-void handleErrorState(unsigned long currentTime);
-bool performGATTPing(int index);
-void verifyRealConnection(unsigned long currentTime);
-void forceDisconnectIfTagOff();
 void forceDisconnect(int index);
 void checkAllConnections();
-void processAutoStart(unsigned long currentTime);
-void cortarContactoITag();
 
 void _setContactPinUnlocked(int state) {
   if (appActive) {
@@ -1043,10 +1016,8 @@ class MyAdvertisedDeviceCallbacks : public BLEAdvertisedDeviceCallbacks {
         Serial.println(" detectado durante escaneo!");
         iTags[i].addrType = (esp_ble_addr_type_t)advertisedDevice.getAddressType();
         advertisedDevice.getScan()->stop();
-        anyDeviceFound = true;
         iTags[i].deviceFound = true;
         currentState = STATE_DEVICE_FOUND;
-        lastActivityTime = millis();
         break;
       }
     }
@@ -1059,20 +1030,14 @@ void forceDisconnect(int index) {
 
   iTags[index].isConnected = false;
   iTags[index].isConnecting = false;
-  iTags[index].lastPingSuccessful = false;
-  iTags[index].pingRetryCount = 0;
 
   if (iTags[index].pClient) {
-    try {
-      if (iTags[index].pClient->isConnected()) {
-        iTags[index].pClient->disconnect();
-      }
-      delay(100);
-      delete iTags[index].pClient;
-      iTags[index].pClient = nullptr;
-    } catch (const std::exception& e) {
-      Serial.println("⚠️ Error durante limpieza de cliente BLE");
+    if (iTags[index].pClient->isConnected()) {
+      iTags[index].pClient->disconnect();
     }
+    delay(100);
+    delete iTags[index].pClient;
+    iTags[index].pClient = nullptr;
   }
 
   checkAllConnections();
@@ -1144,11 +1109,6 @@ public:
 
     iTags[tagIndex].isConnected = true;
     iTags[tagIndex].isConnecting = false;
-    iTags[tagIndex].lastActivityTime = millis();
-    iTags[tagIndex].lastPingTime = millis();
-    iTags[tagIndex].lastPingResponseTime = millis();
-    iTags[tagIndex].lastPingSuccessful = true;
-    iTags[tagIndex].pingRetryCount = 0;
 
     checkAllConnections();
   }
@@ -1162,71 +1122,28 @@ public:
   }
 };
 
-void cleanupBLEClient(int index) {
-  if (iTags[index].pClient) {
-    try {
-      if (iTags[index].pClient->isConnected()) {
-        iTags[index].pClient->disconnect();
-      }
-      delay(100);
-      delete iTags[index].pClient;
-      iTags[index].pClient = nullptr;
-    } catch (const std::exception& e) {
-      Serial.println("⚠️ Error durante limpieza de cliente BLE");
-    }
-  }
-  iTags[index].isConnected = false;
-}
-
 void initializeBLE() {
-  try {
-    // Usar el mismo nombre configurado (cfgBtName) para que iOS identifique la moto
-    BLEDevice::init(cfgBtName.c_str());
-    BLEDevice::setMTU(247);
+  // Usar el mismo nombre configurado (cfgBtName) para que iOS identifique la moto
+  BLEDevice::init(cfgBtName.c_str());
+  BLEDevice::setMTU(247);
 
-    // 1) Iniciar Servidor BLE GATT (iOS)
-    setupBLEServer();
+  // 1) Iniciar Servidor BLE GATT (iOS)
+  setupBLEServer();
 
-    // 2) Configurar Escáner BLE Client (iTags) con ciclo de trabajo compartido (50%)
-    pBLEScan = BLEDevice::getScan();
-    pBLEScan->setAdvertisedDeviceCallbacks(new MyAdvertisedDeviceCallbacks());
-    pBLEScan->setActiveScan(true);
-    pBLEScan->setInterval(160);   // Compartido amistosamente con Advertising BLE y Classic BT
-    pBLEScan->setWindow(80);
+  // 2) Configurar Escáner BLE Client (iTags) con ciclo de trabajo compartido (50%)
+  pBLEScan = BLEDevice::getScan();
+  pBLEScan->setAdvertisedDeviceCallbacks(new MyAdvertisedDeviceCallbacks());
+  pBLEScan->setActiveScan(true);
+  pBLEScan->setInterval(160);   // Compartido amistosamente con Advertising BLE y Classic BT
+  pBLEScan->setWindow(80);
 
-    iTags[0].address = new BLEAddress(cfgItagMac.c_str());
-    iTags[0].pClient = nullptr;
-    iTags[0].isConnected = false;
-    iTags[0].deviceFound = false;
-    iTags[0].isConnecting = false;
-    iTags[0].connectionStartTime = 0;
-    iTags[0].lastPingTime = 0;
-    iTags[0].lastPingResponseTime = 0;
-    iTags[0].lastPingSuccessful = true;
-    iTags[0].pingRetryCount = 0;
-    iTags[0].lastActivityTime = 0;
-
-    if (cfgItagMac2.length() > 0) {
-      iTags[1].address = new BLEAddress(cfgItagMac2.c_str());
-    } else {
-      iTags[1].address = nullptr;
-    }
-    iTags[1].pClient = nullptr;
-    iTags[1].isConnected = false;
-    iTags[1].deviceFound = false;
-    iTags[1].isConnecting = false;
-    iTags[1].connectionStartTime = 0;
-    iTags[1].lastPingTime = 0;
-    iTags[1].lastPingResponseTime = 0;
-    iTags[1].lastPingSuccessful = true;
-    iTags[1].pingRetryCount = 0;
-    iTags[1].lastActivityTime = 0;
-
-    Serial.println("✅ BLE Server (iOS) + BLE Client (iTag) inicializados correctamente");
-  } catch (const std::exception& e) {
-    Serial.println("❌ Error crítico inicializando BLE");
-    currentState = STATE_ERROR;
+  const String *macs[2] = {&cfgItagMac, &cfgItagMac2};
+  for (int i = 0; i < 2; i++) {
+    iTags[i] = ITagDevice();
+    iTags[i].address = macs[i]->length() > 0 ? new BLEAddress(macs[i]->c_str()) : nullptr;
   }
+
+  Serial.println("✅ BLE Server (iOS) + BLE Client (iTag) inicializados correctamente");
 }
 
 void startBLEScan() {
@@ -1235,7 +1152,6 @@ void startBLEScan() {
   }
 
   if (pBLEScan && currentState != STATE_SCANNING) {
-    anyDeviceFound = false;
     for (int i = 0; i < 2; i++) {
       iTags[i].deviceFound = false;
     }
@@ -1243,14 +1159,9 @@ void startBLEScan() {
     lastScanTime = millis();
     Serial.println("🔍 Escaneando dispositivos BLE (iTag)...");
 
-    try {
-      pBLEScan->start(SCAN_DURATION, false);
-      pBLEScan->clearResults();
-      if (currentState == STATE_SCANNING) currentState = STATE_DISCONNECTED;
-    } catch (const std::exception& e) {
-      Serial.println("❌ Error durante el escaneo BLE");
-      currentState = STATE_ERROR;
-    }
+    pBLEScan->start(SCAN_DURATION, false);
+    pBLEScan->clearResults();
+    if (currentState == STATE_SCANNING) currentState = STATE_DISCONNECTED;
   }
 }
 
@@ -1276,171 +1187,48 @@ bool connectToDevice(int index) {
   Serial.print(": ");
   Serial.println(iTags[index].address->toString().c_str());
 
-  try {
-    if (iTags[index].pClient->connect(*(iTags[index].address), iTags[index].addrType)) {
-      iTags[index].connectionStartTime = millis();
-      iTags[index].isConnecting = true;
-      iTags[index].lastActivityTime = millis();
-      Serial.print("✅ Conexión BLE establecida con iTag ");
-      Serial.println(index + 1);
-      return true;
-    }
-  } catch (const std::exception& e) {
-    Serial.print("❌ Excepción durante conexión BLE con iTag ");
-    Serial.println(index + 1);
+  if (iTags[index].pClient->connect(*(iTags[index].address), iTags[index].addrType)) {
+    iTags[index].connectionStartTime = millis();
+    iTags[index].isConnecting = true;
+    Serial.printf("✅ Conexión BLE establecida con iTag %d\n", index + 1);
+    return true;
   }
 
-  Serial.print("❌ Falló la conexión BLE con iTag ");
-  Serial.println(index + 1);
+  Serial.printf("❌ Falló la conexión BLE con iTag %d\n", index + 1);
   return false;
 }
 
-bool performGATTPing(int index) {
-  if (appActive) {
-    return false;
-  }
+// Verificación de salud de los iTag (reemplaza ping + verificación + chequeo de apagado):
+// una lectura de RSSI por GATT; 3 lecturas lentas seguidas o un enlace caído = desconexión forzada.
+void monitorearITags(unsigned long now) {
+  static unsigned long ultimo = 0;
+  static int lentas[2] = {0, 0};
 
-  static int pingsLentos[2] = {0, 0};
-
-  if (iTags[index].pClient && iTags[index].pClient->isConnected()) {
-    try {
-      unsigned long pingStart = millis();
-      int rssi = iTags[index].pClient->getRssi();
-      unsigned long pingDuration = millis() - pingStart;
-
-      Serial.print("📡 Ping GATT iTag ");
-      Serial.print(index + 1);
-      Serial.print(" - RSSI: ");
-      Serial.print(rssi);
-      Serial.print(" dBm, Tiempo: ");
-      Serial.print(pingDuration);
-      Serial.println(" ms");
-
-      iTags[index].lastPingResponseTime = millis();
-      iTags[index].lastPingSuccessful = true;
-      iTags[index].pingRetryCount = 0;
-
-      if (pingDuration > PING_TIMEOUT) {
-        pingsLentos[index]++;
-        Serial.printf("⚠️ Ping lento en iTag %d (%d seguidos)\n", index + 1, pingsLentos[index]);
-        return pingsLentos[index] < ITAG_MAX_LENTOS;
-      }
-
-      pingsLentos[index] = 0;
-      return true;
-    } catch (...) {
-      Serial.print("❌ Error en ping GATT iTag ");
-      Serial.println(index + 1);
-      iTags[index].lastPingSuccessful = false;
-      iTags[index].pingRetryCount++;
-      return false;
-    }
-  }
-  return false;
-}
-
-void verifyRealConnection(unsigned long currentTime) {
-  if (appActive) {
-    return;
-  }
-
-  static int lentasSeguidas[2] = {0, 0};
-
-  if (currentTime - lastConnectionVerify > CONNECTION_VERIFY_INTERVAL) {
-    lastConnectionVerify = currentTime;
-
-    for (int i = 0; i < 2; i++) {
-      if (iTags[i].isConnected && iTags[i].pClient) {
-        bool connectionIsReal = false;
-
-        try {
-          if (iTags[i].pClient->isConnected()) {
-            unsigned long verifyStart = millis();
-            iTags[i].pClient->getRssi();
-            unsigned long verifyTime = millis() - verifyStart;
-
-            if (verifyTime < 1000) {
-              lentasSeguidas[i] = 0;
-              connectionIsReal = true;
-            } else {
-              lentasSeguidas[i]++;
-              Serial.printf("⚠️ Verificación lenta en iTag %d (%d seguidas)\n", i + 1, lentasSeguidas[i]);
-              connectionIsReal = (lentasSeguidas[i] < ITAG_MAX_LENTOS);
-            }
-          }
-        } catch (...) {
-          Serial.print("❌ Error en verificación de conexión iTag ");
-          Serial.println(i + 1);
-        }
-
-        if (!connectionIsReal) {
-          Serial.print("🚨 Conexión BLE ZOMBIE detectada en iTag ");
-          Serial.println(i + 1);
-          lentasSeguidas[i] = 0;
-          forceDisconnect(i);
-        }
-      }
-    }
-  }
-}
-
-void forceDisconnectIfTagOff() {
-  if (appActive) {
-    return;
-  }
-
-  unsigned long currentTime = millis();
+  if (appActive || now - ultimo < CONNECTION_VERIFY_INTERVAL) return;
+  ultimo = now;
 
   for (int i = 0; i < 2; i++) {
-    if (iTags[i].isConnected) {
-      if (!iTags[i].lastPingSuccessful && iTags[i].pingRetryCount >= 2) {
-        Serial.print("🚨 Sin respuesta a pings - iTag ");
-        Serial.print(i + 1);
-        Serial.println(" probablemente apagado");
-        forceDisconnect(i);
-        continue;
-      }
+    if (!iTags[i].isConnected || !iTags[i].pClient) continue;
 
-      if (currentTime - iTags[i].lastPingResponseTime > PING_TIMEOUT * 3) {
-        Serial.print("🚨 Timeout de respuesta excedido - iTag ");
-        Serial.println(i + 1);
-        forceDisconnect(i);
-        continue;
-      }
-
-      if (currentTime - iTags[i].lastPingTime > PING_INTERVAL) {
-        iTags[i].lastPingTime = currentTime;
-        if (!performGATTPing(i)) {
-          Serial.print("🚨 Ping fallido - iTag ");
-          Serial.println(i + 1);
-          forceDisconnect(i);
-        }
+    bool vivo = false;
+    if (iTags[i].pClient->isConnected()) {
+      unsigned long t0 = millis();
+      int rssi = iTags[i].pClient->getRssi();
+      unsigned long dt = millis() - t0;
+      Serial.printf("📡 iTag %d RSSI: %d dBm (%lu ms)\n", i + 1, rssi, dt);
+      if (dt < 1000) {
+        lentas[i] = 0;
+        vivo = true;
+      } else {
+        lentas[i]++;
+        vivo = lentas[i] < ITAG_MAX_LENTOS;
       }
     }
-  }
-}
 
-void checkSystemStability() {
-  static unsigned long lastStabilityCheck = 0;
-  unsigned long currentTime = millis();
-
-  if (currentTime - lastStabilityCheck > 10000) {
-    lastStabilityCheck = currentTime;
-
-    if (appActive) {
-      Serial.printf("📱 Modo APP activo (%s)\n",
-                    activeTransport == TRANSPORT_BLE ? "iOS BLE" : "Android BT Classic");
-    } else if (isAnyConnected) {
-      Serial.println("💚 Modo iTag activo - CONECTADO");
-      for (int i = 0; i < 2; i++) {
-        if (iTags[i].isConnected) {
-          Serial.print("   iTag ");
-          Serial.print(i + 1);
-          Serial.println(": CONECTADO");
-        }
-      }
-    } else if (currentState == STATE_DISCONNECTED) {
-      Serial.println("🔍 Sistema en BÚSQUEDA - Estable");
+    if (!vivo) {
+      Serial.printf("🚨 iTag %d sin respuesta - desconectando\n", i + 1);
+      lentas[i] = 0;
+      forceDisconnect(i);
     }
   }
 }
@@ -1464,14 +1252,11 @@ void handleScanningState(unsigned long currentTime) {
     return;
   }
 
-  if (currentTime - lastScanTime > (SCAN_DURATION * 1000 + 500)) {
-    if (currentTime - lastScanTime > (SCAN_DURATION * 1000 + SCAN_INTERVAL)) {
-      anyDeviceFound = false;
-      for (int i = 0; i < 2; i++) {
-        iTags[i].deviceFound = false;
-      }
-      currentState = isAnyConnected ? STATE_CONNECTED : STATE_DISCONNECTED;
+  if (currentTime - lastScanTime > (SCAN_DURATION * 1000 + SCAN_INTERVAL)) {
+    for (int i = 0; i < 2; i++) {
+      iTags[i].deviceFound = false;
     }
+    currentState = isAnyConnected ? STATE_CONNECTED : STATE_DISCONNECTED;
   }
 }
 
@@ -1522,26 +1307,6 @@ void handleConnectingState(unsigned long currentTime) {
     Serial.println("✅ Conexión verificada y estable");
     currentState = STATE_CONNECTED;
     currentConnectingIndex = -1;
-  }
-}
-
-void handleConnectedState(unsigned long currentTime) {
-  if (appActive) {
-    currentState = STATE_DISCONNECTED;
-    return;
-  }
-
-  static unsigned long lastStatePrint = 0;
-  if (currentTime - lastStatePrint > 15000) {
-    lastStatePrint = currentTime;
-    Serial.println("🔗 Estado: SISTEMA ACTIVO (iTag)");
-    for (int i = 0; i < 2; i++) {
-      if (iTags[i].isConnected) {
-        Serial.print("   - iTag ");
-        Serial.print(i + 1);
-        Serial.println(" CONECTADO");
-      }
-    }
   }
 }
 
@@ -1956,12 +1721,6 @@ void setup() {
 
   Serial.printf("🧠 Memoria libre post-BLE: %u bytes\n", (unsigned)ESP.getFreeHeap());
 
-  lastActivityTime = millis();
-  for (int i = 0; i < 2; i++) {
-    iTags[i].lastPingResponseTime = millis();
-  }
-
-  Serial.println("📡 Iniciando primer escaneo BLE (iTag)...");
   startBLEScan();
 
   xTaskCreatePinnedToCore(tareaApp, "TareaApp", 12288, NULL, 1, &TareaAppHandle, 0);
@@ -1994,18 +1753,7 @@ void loop() {
     cortarContactoITag();
   }
 
-  if (!appActive) {
-    forceDisconnectIfTagOff();
-    verifyRealConnection(currentTime);
-
-    for (int i = 0; i < 2; i++) {
-      if (iTags[i].isConnected &&
-          currentTime - iTags[i].lastPingTime > PING_INTERVAL) {
-        iTags[i].lastPingTime = currentTime;
-        performGATTPing(i);
-      }
-    }
-  }
+  monitorearITags(currentTime);
 
   switch (currentState) {
     case STATE_DISCONNECTED:
@@ -2025,7 +1773,7 @@ void loop() {
       break;
 
     case STATE_CONNECTED:
-      handleConnectedState(currentTime);
+      if (appActive) currentState = STATE_DISCONNECTED;
       break;
 
     case STATE_ERROR:
@@ -2033,6 +1781,5 @@ void loop() {
       break;
   }
 
-  checkSystemStability();
   delay(10);
 }
