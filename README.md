@@ -2,6 +2,24 @@
 
 App SwiftUI para iPhone con iOS 17 o posterior. El Centro de Control requiere iOS 18 o posterior. Abre `frontend/Tharix.xcodeproj` y elige el esquema compartido `Tharix`.
 
+## Flujo de trabajo (ramas, PR y calidad)
+
+```
+feature/… fix/… chore/…  ──PR──▶  develop  ──PR──▶  main
+                                              (hotfix/… ──PR──▶ main, solo urgencias)
+```
+
+- `main`: versión estable. Solo recibe PR desde `develop` (o `hotfix/…`).
+- `develop`: integración. Recibe los PR de todas las ramas de función.
+- Nunca se sube directo a `main` ni a `develop`: todo entra por PR.
+- Cada PR se abre con la plantilla (`.github/pull_request_template.md`) y debe cumplir su **Definición de Hecho (DoD)**.
+- Para fusionar, el PR necesita: el CI en verde (**Pruebas Swift y archivo iOS sin firma**, **Compilar firmware ESP32**, **Definición de Hecho (DoD)**) y **al menos 1 aprobación de la otra persona del equipo** (`.github/CODEOWNERS`).
+- Las reglas se activan con `bash .github/proteger-ramas.sh`, que debe ejecutar un administrador del repositorio.
+
+## Firmware del ESP32
+
+`esp32IOS.ino` se compila con el core `esp32:esp32@2.0.17`, placa *ESP32 Dev Module* y esquema de particiones *Huge APP*. El CI lo compila en cada PR.
+
 ## Compilación en GitHub Actions
 
 `esp32IOS` es la raíz local del repositorio `THARIX-IOS-MOTO`. GitHub encontrará el workflow en `.github/workflows/ios-build.yml` cuando el contenido de esta carpeta esté en la raíz del remoto.
