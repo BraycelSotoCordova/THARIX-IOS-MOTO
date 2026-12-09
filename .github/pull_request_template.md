@@ -19,4 +19,5 @@ Marca todas las casillas antes de pedir revisión. El CI rechaza el PR si queda 
 - [ ] Si toca el protocolo BLE/SPP (comandos, UUID, JSON), Android, iOS y firmware quedan compatibles
 - [ ] Si toca relés o seguridad (PIN, bloqueo, watchdog), se describe qué pasa ante fallos y corte de señal
 - [ ] Documentación actualizada (README, comentarios) cuando cambia el comportamiento
-- [ ] Revisado por la otra persona del equipo (mínimo 1 aprobación) y comentarios resueltos
+
+La aprobación de la otra persona del equipo (mínimo 1) y los comentarios resueltos los exige la protección de rama; no van en esta lista.
