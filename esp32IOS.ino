@@ -816,9 +816,9 @@ void setupBLEServer() {
   BLEAdvertising *pAdvertising = BLEDevice::getAdvertising();
   pAdvertising->addServiceUUID(THARIX_SERVICE_UUID);
   pAdvertising->setScanResponse(true);
-  // Parámetros recomendados por Apple para conexiones iOS rápidas y estables
-  pAdvertising->setMinPreferred(0x06);
-  pAdvertising->setMinPreferred(0x12);
+  // Ahorro de energía: advertising lento (unidades de 0.625 ms): 500-750 ms. iOS conecta en 1-3 s.
+  pAdvertising->setMinInterval(0x320);
+  pAdvertising->setMaxInterval(0x4B0);
   BLEDevice::startAdvertising();
 
   Serial.printf("[BLE Server] Anunciando servicio iOS como '%s' (%s)\n",
@@ -831,7 +831,8 @@ void setupBLEServer() {
 #define SCAN_DURATION              1      // Escaneo corto (1 s) para no bloquear Advertising BLE / Classic BT
 #define SCAN_INTERVAL              1500
 #define CONNECTION_TIMEOUT         3000
-#define RECONNECT_DELAY            600    // Ventana libre entre escaneos para iOS y Android
+#define RECONNECT_DELAY            600    // Descanso entre escaneos al recuperar un iTag (contacto encendido)
+#define IDLE_SCAN_REST_MS          4000   // Ciclo de escaneo en reposo (moto apagada): 1 s escaneando + 3 s libres
 #define CONNECTION_VERIFY_INTERVAL 2000   // cada cuánto se verifica la salud del iTag (RSSI por GATT)
 
 // Tolerancia del iTag
@@ -1133,7 +1134,7 @@ void initializeBLE() {
   // 2) Configurar Escáner BLE Client (iTags) con ciclo de trabajo compartido (50%)
   pBLEScan = BLEDevice::getScan();
   pBLEScan->setAdvertisedDeviceCallbacks(new MyAdvertisedDeviceCallbacks());
-  pBLEScan->setActiveScan(true);
+  pBLEScan->setActiveScan(false);   // pasivo: solo necesitamos la dirección del iTag, evita transmitir
   pBLEScan->setInterval(160);   // Compartido amistosamente con Advertising BLE y Classic BT
   pBLEScan->setWindow(80);
 
@@ -1240,7 +1241,9 @@ void handleDisconnectedState(unsigned long currentTime) {
 
   static unsigned long lastDisconnectAction = 0;
 
-  if (currentTime - lastDisconnectAction > RECONNECT_DELAY) {
+  // Rápido si hay que recuperar un iTag con el contacto encendido; lento en reposo para ahorrar batería
+  unsigned long descanso = (iTagActive || linkLostTime != 0) ? RECONNECT_DELAY : IDLE_SCAN_REST_MS;
+  if (currentTime - lastDisconnectAction > descanso) {
     lastDisconnectAction = currentTime;
     startBLEScan();
   }
@@ -1701,6 +1704,9 @@ void setup() {
   digitalWrite(PIN_CONTACTO, HIGH);
   digitalWrite(PIN_ARRANQUE, HIGH);
 
+  // Ahorro de energía: 80 MHz bastan para Bluetooth + relés (el core de Arduino no trae light sleep automático)
+  setCpuFrequencyMhz(80);
+
   setup_app();
 
   Serial.println("\n🚀 Iniciando THARIX Dual (Android BT Classic + iOS BLE GATT + iTag)");
@@ -1719,7 +1725,8 @@ void setup() {
 
   initializeBLE();
 
-  Serial.printf("🧠 Memoria libre post-BLE: %u bytes\n", (unsigned)ESP.getFreeHeap());
+  Serial.printf("🧠 Memoria libre post-BLE: %u bytes | CPU: %u MHz\n",
+                (unsigned)ESP.getFreeHeap(), (unsigned)getCpuFrequencyMhz());
 
   startBLEScan();
 
