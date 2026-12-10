@@ -1,0 +1,11 @@
+version: 1
+# Distinto del bundle ID oficial (com.tharix.controller) para no chocar con el equipo que lo tenga registrado.
+bundleID: com.tharix.controller.xtool
+product: Tharix
+infoPath: Support/Tharix-Info.plist
+iconPath: Resources/AppIcon.png
+resources:
+  - Resources/tharix_logo.png
+  - Resources/moto_login.jpg
+  - Resources/moto_menu.jpg
+  - Resources/moto_configuraciones.jpg

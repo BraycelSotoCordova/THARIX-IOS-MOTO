@@ -20,3 +20,9 @@ xcuserdata/
 *.keychain-db
 .env
 .env.*
+
+# Generado por xtool/preparar.sh y por xtool
+xtool/Sources/
+xtool/Resources/
+xtool/xtool/
+xtool/.bsp/
