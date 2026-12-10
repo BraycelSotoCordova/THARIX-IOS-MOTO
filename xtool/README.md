@@ -17,7 +17,7 @@ Guía oficial: https://swiftpackageindex.com/xtool-org/xtool/documentation/xtool
 5. **Xcode.xip** (Xcode 27.1) descargado desde https://developer.apple.com/download/all/ con tu Apple ID.
 6. **iPhone en WSL, vía el servicio de Apple de Windows** (no uses `usbipd`: la conexión se degrada y la instalación se cuelga o da `muxError`):
    1. Instala **Apple Devices** desde Microsoft Store y ábrela una vez (crea el servicio en el puerto 27015).
-   2. Como administrador, ejecuta `powershell -ExecutionPolicy Bypass -File xtoolelay-windows.ps1`.
+   2. Como administrador, ejecuta `powershell -ExecutionPolicy Bypass -File xtool/relay-windows.ps1`.
    3. En Ubuntu: `export USBMUXD_SOCKET_ADDRESS=<IP que imprime el script>:27015` (conviene añadirlo a `~/.bashrc`; no hace falta `usbmuxd` en Ubuntu).
 7. `xtool auth` (sesión de Apple: clave de API si tienes cuenta de pago; contraseña + 2FA si es gratuita) y `xtool sdk install <ruta al Xcode.xip>`.
 
