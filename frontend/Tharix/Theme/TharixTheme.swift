@@ -26,6 +26,11 @@ struct PressStyle: ButtonStyle {
     }
 }
 
+/// Imagen por nombre: funciona con el catálogo de Xcode y con archivos sueltos (compilación con xtool).
+func artworkImage(_ name: String) -> Image {
+    UIImage(named: name).map(Image.init(uiImage:)) ?? Image(name)
+}
+
 extension View {
     func surface(_ fill: Color = Ink.surface, radius: CGFloat = 20, border: Color = Ink.line) -> some View {
         background(fill, in: RoundedRectangle(cornerRadius: radius))
@@ -34,7 +39,7 @@ extension View {
     func artwork(_ name: String, veil: Color) -> some View {
         background {
             GeometryReader { g in
-                Image(name).resizable().scaledToFill().frame(width: g.size.width, height: g.size.height)
+                artworkImage(name).resizable().scaledToFill().frame(width: g.size.width, height: g.size.height)
                     .clipped().overlay(veil).accessibilityHidden(true)
             }.ignoresSafeArea()
         }
@@ -42,7 +47,7 @@ extension View {
 }
 struct Logo: View {
     var size: CGFloat
-    var body: some View { Image("tharix_logo").resizable().scaledToFit().frame(width: size, height: size).accessibilityLabel("Tharix") }
+    var body: some View { artworkImage("tharix_logo").resizable().scaledToFit().frame(width: size, height: size).accessibilityLabel("Tharix") }
 }
 struct RoundButton: View {
     let icon: String

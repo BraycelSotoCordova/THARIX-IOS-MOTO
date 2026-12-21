@@ -1,0 +1,46 @@
+name: Definición de Hecho
+
+on:
+  pull_request:
+    branches: [main, develop]
+    types: [opened, edited, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+
+jobs:
+  dod:
+    name: Definición de Hecho (DoD)
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    env:
+      BASE: ${{ github.base_ref }}
+      HEAD: ${{ github.head_ref }}
+      BODY: ${{ github.event.pull_request.body }}
+    steps:
+      - name: Verificar ramas y checklist
+        shell: bash
+        run: |
+          fail=0
+
+          # Flujo: main solo recibe develop (versiones) o hotfix/*; develop recibe el resto.
+          if [ "$BASE" = "main" ] && [ "$HEAD" != "develop" ] && [[ "$HEAD" != hotfix/* ]]; then
+            echo "::error::Un PR a main solo puede venir de develop o hotfix/*. Esta rama es '$HEAD'. Apunta el PR a develop."
+            fail=1
+          fi
+          if [ "$BASE" = "develop" ] && [[ ! "$HEAD" =~ ^(feature|fix|chore|hotfix)/ ]] && [ "$HEAD" != "main" ]; then
+            echo "::error::La rama '$HEAD' debe llamarse feature/…, fix/… o chore/…"
+            fail=1
+          fi
+
+          # La DoD del PR debe estar completa.
+          if ! grep -q "Definición de Hecho" <<< "$BODY"; then
+            echo "::error::Falta la sección «Definición de Hecho (DoD)» (usa la plantilla del PR)."
+            fail=1
+          elif grep -qE '^[[:space:]]*- \[ \]' <<< "$BODY"; then
+            echo "::error::Quedan casillas de la DoD sin marcar:"
+            grep -E '^[[:space:]]*- \[ \]' <<< "$BODY"
+            fail=1
+          fi
+
+          exit $fail
