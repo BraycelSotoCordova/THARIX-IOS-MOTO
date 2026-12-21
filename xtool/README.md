@@ -15,8 +15,11 @@ Guía oficial: https://swiftpackageindex.com/xtool-org/xtool/documentation/xtool
 3. **usbmuxd**: `sudo apt-get install usbmuxd libimobiledevice-utils`
 4. **xtool** (AppImage de la última release en https://github.com/xtool-org/xtool/releases/latest), copiado a `/usr/local/bin/xtool`.
 5. **Xcode.xip** (Xcode 27.1) descargado desde https://developer.apple.com/download/all/ con tu Apple ID.
-6. **iPhone en WSL**: `usbipd-win` (https://learn.microsoft.com/windows/wsl/connect-usb) o el relé desde iTunes descrito en la guía de xtool.
-7. `xtool setup`: inicia sesión (clave de API si tienes cuenta de pago; contraseña si es gratuita) y apunta al `Xcode.xip`.
+6. **iPhone en WSL, vía el servicio de Apple de Windows** (no uses `usbipd`: la conexión se degrada y la instalación se cuelga o da `muxError`):
+   1. Instala **Apple Devices** desde Microsoft Store y ábrela una vez (crea el servicio en el puerto 27015).
+   2. Como administrador, ejecuta `powershell -ExecutionPolicy Bypass -File xtool/relay-windows.ps1`.
+   3. En Ubuntu: `export USBMUXD_SOCKET_ADDRESS=<IP que imprime el script>:27015` (conviene añadirlo a `~/.bashrc`; no hace falta `usbmuxd` en Ubuntu).
+7. `xtool auth` (sesión de Apple: clave de API si tienes cuenta de pago; contraseña + 2FA si es gratuita) y `xtool sdk install <ruta al Xcode.xip>`.
 
 ## Uso
 
@@ -28,7 +31,13 @@ cd xtool
 xtool dev                   # compila, firma e instala en el iPhone conectado
 ```
 
-En el iPhone: Ajustes → General → VPN y gestión de dispositivos → confiar en tu Apple ID. Activa el *Modo desarrollador* en Ajustes → Privacidad y seguridad.
+En el iPhone:
+
+1. Conecta el cable, desbloquea y toca «Confiar».
+2. El *Modo desarrollador* (Ajustes → Privacidad y seguridad) **no aparece hasta la primera instalación**; instala, actívalo y confirma el reinicio.
+3. Ajustes → General → VPN y gestión de dispositivos → confía en tu Apple ID.
+
+Notas: si Ubuntu ve el iPhone pero xtool falla con `muxError`, comprueba que `USBMUXD_SOCKET_ADDRESS` está definida y que el iPhone **no** está asignado a `usbipd` (`usbipd unbind --busid …`).
 
 ## Cómo está armado
 
